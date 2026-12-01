@@ -322,6 +322,51 @@ test('travas de exclusão: colaborador com histórico e função em uso', async 
   assert.equal((await a.del('/api/admin/colaboradores/' + livre.id)).status, 200);
 });
 
+test('organizar período (só o suporte): juntar, separar e criar com as notas marcadas', async () => {
+  const a = await adminLogado();
+  const sup = cliente();
+  assert.equal((await sup.post('/api/admin/login', { usuario: 'suporte', senha: 'suporte-teste-123' })).status, 200);
+  const { c, id } = await novoColaborador(a);
+  const { c: outro } = await novoColaborador(a);
+  const dia = n => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+  const lanca = async (n, v) => (await c.post('/api/despesas', { data: dia(n), categoria: 'Hotel', valor: v })).dados;
+  const dados = async () => (await a.get('/api/admin/dados')).dados;
+  // dois períodos que deveriam ser um só
+  const n1 = await lanca(9, 10), n2 = await lanca(8, 20);
+  const p1 = (await c.post('/api/periodos/fechar')).dados.periodo;
+  const n3 = await lanca(7, 30), n4 = await lanca(2, 40);
+  const p2 = (await c.post('/api/periodos/fechar')).dados.periodo;
+  // o administrador não pode; colaborador também não
+  assert.equal((await a.post('/api/admin/periodos/organizar', { colaboradorId: id, despesas: [n1.id, n3.id] })).status, 403);
+  assert.equal((await c.post('/api/admin/periodos/organizar', { colaboradorId: id, despesas: [n1.id] })).status, 401);
+  // um período inteiro sozinho: nada a mudar
+  assert.equal((await sup.post('/api/admin/periodos/organizar', { colaboradorId: id, despesas: [n1.id, n2.id] })).status, 400);
+  // nota de outro colaborador
+  const alheia = (await outro.post('/api/despesas', { data: dia(1), categoria: 'Hotel', valor: 5 })).dados;
+  assert.equal((await sup.post('/api/admin/periodos/organizar', { colaboradorId: id, despesas: [n1.id, alheia.id] })).status, 409);
+  // juntar: as 3 primeiras num período só; o p1 fica vazio e é apagado; o p2 fica só com a n4 e a data dela
+  const r = await sup.post('/api/admin/periodos/organizar', { colaboradorId: id, despesas: [n1.id, n2.id, n3.id] });
+  assert.equal(r.status, 201, JSON.stringify(r.dados));
+  assert.deepEqual([r.dados.notas, r.dados.periodosApagados, r.dados.periodo.dataInicial, r.dados.periodo.dataFinal, r.dados.periodo.fechadoPor], [3, 1, dia(9), dia(7), 'Cauã']);
+  let d = await dados();
+  assert.ok(!d.periodos.some(p => p.id === p1.id), 'período vazio apagado');
+  const resto = d.periodos.find(p => p.id === p2.id);
+  assert.deepEqual([resto.dataInicial, resto.dataFinal], [dia(2), dia(2)], 'datas ajustadas');
+  assert.deepEqual([n1, n2, n3].map(n => d.despesas.find(x => x.id === n.id).periodoId), [r.dados.periodo.id, r.dados.periodo.id, r.dados.periodo.id]);
+  assert.deepEqual([n1, n2, n3].map(n => d.despesas.find(x => x.id === n.id).status), ['Em análise', 'Em análise', 'Em análise'], 'status não muda');
+  // período pago não entra
+  await a.post(`/api/admin/despesas/${n4.id}/aprovar`);
+  await a.post(`/api/admin/periodos/${p2.id}/pagar`);
+  const n5 = await lanca(1, 50);
+  assert.equal((await sup.post('/api/admin/periodos/organizar', { colaboradorId: id, despesas: [n4.id, n5.id] })).status, 400);
+  // criar com uma não enviada + uma de período aberto
+  const r2 = await sup.post('/api/admin/periodos/organizar', { colaboradorId: id, despesas: [n3.id, n5.id] });
+  assert.equal(r2.status, 201, JSON.stringify(r2.dados));
+  d = await dados();
+  assert.equal(d.despesas.find(x => x.id === n5.id).periodoId, r2.dados.periodo.id);
+  assert.equal(d.periodos.find(p => p.id === r.dados.periodo.id).dataFinal, dia(8), 'o período de onde a n3 saiu termina na n2');
+});
+
 test('categoria Transp/Pedágio e mudar a categoria de uma despesa pelo painel', async () => {
   const a = await adminLogado();
   const { c } = await novoColaborador(a);

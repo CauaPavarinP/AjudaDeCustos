@@ -675,6 +675,67 @@ app.post('/api/admin/periodos/fechar', exigeAdmin, wrap(async (req, res) => {
   if (r.erro) return erro(res, r.erro, r.status || 400);
   res.status(201).json(r);
 }));
+// Organizar período (só o login de suporte): monta um período novo com as notas escolhidas de um colaborador,
+// para juntar notas que deveriam estar no mesmo período ou separar as que se misturaram com outro. Valem notas
+// ainda não enviadas ou de períodos enviados e não pagos (não as antigas). As notas saem do período em que estavam;
+// o período que fica vazio é apagado e os outros têm as datas ajustadas. Valores e status das notas não mudam.
+// Travas: primeiro as dos períodos envolvidos (em ordem), depois a do colaborador — a mesma ordem de pagar e reabrir.
+const comTravas = (chaves, tarefa) => chaves.reduceRight((proxima, k) => () => comTrava(k, proxima), tarefa)();
+app.post('/api/admin/periodos/organizar', exigeAdmin, wrap(async (req, res) => {
+  if (!req.admin.suporte) return erro(res, 'Só o login de suporte pode organizar períodos.', 403);
+  const c = await acharColab(req.body.colaboradorId);
+  if (!c) return erro(res, 'Escolha o colaborador.');
+  const ids = [...new Set((Array.isArray(req.body.despesas) ? req.body.despesas : []).map(String))].slice(0, 500);
+  if (!ids.length) return erro(res, 'Marque as despesas que vão formar o período.');
+  const escolhidas = lista => ids.map(id => lista.find(d => d.id === id));
+  const antes = escolhidas(await store.list('Despesas', { fresco: true }));
+  const periodosAntes = [...new Set(antes.filter(d => d && !naoEnviada(d)).map(d => d.periodoId))].sort();
+  const r = await comTravas([...periodosAntes.map(chavePeriodo), chaveFechar(c.id)], async () => {
+    const todas = await store.list('Despesas', { fresco: true });
+    const notas = escolhidas(todas);
+    if (notas.some(d => !d || d.colaboradorId !== c.id)) return { erro: 'Alguma despesa não foi encontrada ou não é deste colaborador. Atualize a tela.', status: 409 };
+    if (notas.some(antiga)) return { erro: 'Despesas aprovadas antes do controle de pagamentos ficam na caixa das antigas e não entram aqui.' };
+    const deOndeVem = [...new Set(notas.filter(d => !naoEnviada(d)).map(d => d.periodoId))].sort();
+    if (deOndeVem.join() !== periodosAntes.join()) return { erro: 'Essas despesas acabaram de mudar em outra tela. Atualize e tente de novo.', status: 409 };
+    const periodos = (await store.list('Periodos', { fresco: true })).filter(p => deOndeVem.includes(p.id));
+    if (periodos.length !== deOndeVem.length || periodos.some(p => p.status !== ENVIADO)) {
+      return { erro: 'Alguma despesa está num período já pago. Desfaça o pagamento antes de organizar.' };
+    }
+    // as notas escolhidas já são, exatamente, um período inteiro: não há o que mudar
+    if (deOndeVem.length === 1 && notas.every(d => !naoEnviada(d)) && todas.filter(d => d.periodoId === deOndeVem[0]).length === notas.length) {
+      return { erro: 'Essas despesas já formam um período sozinhas. Marque também as do outro período ou as não enviadas que devem ficar junto.' };
+    }
+    const datas = notas.map(d => d.data).sort();
+    const p = { id: novoId(), colaboradorId: c.id, colaborador: c.nome, dataInicial: datas[0], dataFinal: datas[datas.length - 1],
+      status: ENVIADO, fechadoEm: new Date().toISOString(), fechadoPor: req.admin.nome, pagoEm: '', pagoPor: '', valorPago: 0 };
+    await store.add('Periodos', p);
+    const movidas = [];
+    try {
+      for (const d of notas) {
+        const ok = await store.update('Despesas', d.id, { periodoId: p.id }, a => (a.periodoId || '') === (d.periodoId || ''));
+        if (!ok) throw Object.assign(new Error('mudou'), { conflito: true });
+        movidas.push(d);
+      }
+    } catch (e) { // falha no meio: volta cada nota para onde estava e apaga o período novo
+      for (const d of movidas) await store.update('Despesas', d.id, { periodoId: d.periodoId || '' }).catch(() => {});
+      await store.remove('Periodos', p.id).catch(() => {});
+      if (e.conflito) return { erro: 'Essas despesas acabaram de mudar em outra tela. Atualize e tente de novo.', status: 409 };
+      throw e;
+    }
+    // períodos de onde as notas saíram: o que ficou vazio é apagado; os outros ficam com as datas das notas que restaram
+    const agora = await store.list('Despesas', { fresco: true });
+    let apagados = 0;
+    for (const id of deOndeVem) {
+      const restam = agora.filter(d => d.periodoId === id).map(d => d.data).sort();
+      if (!restam.length) { if (await store.remove('Periodos', id, x => x.status === ENVIADO)) apagados++; }
+      else await store.update('Periodos', id, { dataInicial: restam[0], dataFinal: restam[restam.length - 1] }, x => x.status === ENVIADO);
+    }
+    console.log(`[organizar] ${c.nome}: ${notas.length} despesa(s) no período ${p.id}, vindas de ${deOndeVem.length} período(s) (${apagados} apagado(s)) — ${req.admin.nome}`);
+    return { periodo: p, notas: notas.length, periodosApagados: apagados };
+  });
+  if (r.erro) return erro(res, r.erro, r.status || 400);
+  res.status(201).json(r);
+}));
 // Pagar o período: só depois de todas as notas dele serem aprovadas ou recusadas; guarda o valor pago
 // (soma das aprovadas). Com a trava do período: não cruza com aprovar/recusar uma nota dele nem com reabrir.
 app.post('/api/admin/periodos/:id/pagar', exigeAdmin, wrap(async (req, res) => {
