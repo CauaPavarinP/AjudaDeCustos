@@ -861,7 +861,7 @@ function telaPagamentos() {
   const chip = (st, rot, n) => `<button class="chip sm${f.status === st ? ' on' : ''}" data-st="${esc(st)}">${esc(rot)} (${n})</button>`;
   $('page').innerHTML = `
     <div class="page-head"><div><h1>Pagamentos</h1><p>Períodos enviados pelos colaboradores: confira as notas, exporte o PDF e marque como pago</p></div>
-      <div class="acts">${ME && ME.suporte ? '<button class="btn secondary" id="p-organizar" title="Juntar ou separar notas entre períodos">🧩 Organizar período</button>' : ''}<button class="btn secondary" id="p-fechar">Fechar período por um colaborador</button></div></div>
+      <div class="acts"><button class="btn secondary" id="p-organizar" title="Juntar ou separar notas entre períodos">🧩 Organizar período</button><button class="btn secondary" id="p-fechar">Fechar período por um colaborador</button></div></div>
     ${blocoAntigas()}
     <div class="card filters" style="grid-template-columns:1fr 2fr">
       <div class="field"><label>Colaborador</label><select class="input" id="p-colab">${opt('', 'Todos', f.colab)}${D.colaboradores.map(c => opt(c.id, c.nome, f.colab)).join('')}</select></div>
@@ -902,7 +902,7 @@ function telaPagamentos() {
   $('p-colab').onchange = e => { f.colab = e.target.value; telaPagamentos(); };
   document.querySelectorAll('[data-st]').forEach(b => b.onclick = () => { f.status = b.dataset.st; telaPagamentos(); });
   $('p-fechar').onclick = modalFecharPeriodo;
-  if ($('p-organizar')) $('p-organizar').onclick = () => modalOrganizar();
+  $('p-organizar').onclick = () => modalOrganizar();
   document.querySelectorAll('[data-ant-pagas]').forEach(b => b.onclick = async () => {
     const id = b.dataset.antPagas;
     if (!(await confirmar(`As despesas antigas de ${nomeColab(id)} viram um pagamento marcado como "pago antes do sistema". Elas não serão pagas de novo.`, { titulo: 'Marcar como já pagas?', ok: 'Já foram pagas' }))) return;
@@ -965,7 +965,7 @@ function modalFecharPeriodo() {
     }
   });
 }
-// Organizar período (só o suporte): escolhe as notas de um colaborador (não enviadas ou de períodos enviados e não
+// Organizar período (administrador e suporte): escolhe as notas de um colaborador (não enviadas ou de períodos enviados e não
 // pagos) e monta um período novo com elas. Serve para juntar dois períodos ou separar notas que se misturaram.
 const notasOrganizaveis = colabId => D.despesas.filter(d => d.colaboradorId === colabId && !antiga(d)
   && (naoEnviada(d) || (periodoDaDespesa(d) || {}).status === ENVIADO)).sort((a, b) => a.data.localeCompare(b.data));

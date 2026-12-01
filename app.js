@@ -675,14 +675,13 @@ app.post('/api/admin/periodos/fechar', exigeAdmin, wrap(async (req, res) => {
   if (r.erro) return erro(res, r.erro, r.status || 400);
   res.status(201).json(r);
 }));
-// Organizar período (só o login de suporte): monta um período novo com as notas escolhidas de um colaborador,
+// Organizar período (administrador e suporte): monta um período novo com as notas escolhidas de um colaborador,
 // para juntar notas que deveriam estar no mesmo período ou separar as que se misturaram com outro. Valem notas
 // ainda não enviadas ou de períodos enviados e não pagos (não as antigas). As notas saem do período em que estavam;
 // o período que fica vazio é apagado e os outros têm as datas ajustadas. Valores e status das notas não mudam.
 // Travas: primeiro as dos períodos envolvidos (em ordem), depois a do colaborador — a mesma ordem de pagar e reabrir.
 const comTravas = (chaves, tarefa) => chaves.reduceRight((proxima, k) => () => comTrava(k, proxima), tarefa)();
 app.post('/api/admin/periodos/organizar', exigeAdmin, wrap(async (req, res) => {
-  if (!req.admin.suporte) return erro(res, 'Só o login de suporte pode organizar períodos.', 403);
   const c = await acharColab(req.body.colaboradorId);
   if (!c) return erro(res, 'Escolha o colaborador.');
   const ids = [...new Set((Array.isArray(req.body.despesas) ? req.body.despesas : []).map(String))].slice(0, 500);

@@ -322,7 +322,7 @@ test('travas de exclusão: colaborador com histórico e função em uso', async 
   assert.equal((await a.del('/api/admin/colaboradores/' + livre.id)).status, 200);
 });
 
-test('organizar período (só o suporte): juntar, separar e criar com as notas marcadas', async () => {
+test('organizar período (administrador e suporte): juntar, separar e criar com as notas marcadas', async () => {
   const a = await adminLogado();
   const sup = cliente();
   assert.equal((await sup.post('/api/admin/login', { usuario: 'suporte', senha: 'suporte-teste-123' })).status, 200);
@@ -336,8 +336,7 @@ test('organizar período (só o suporte): juntar, separar e criar com as notas m
   const p1 = (await c.post('/api/periodos/fechar')).dados.periodo;
   const n3 = await lanca(7, 30), n4 = await lanca(2, 40);
   const p2 = (await c.post('/api/periodos/fechar')).dados.periodo;
-  // o administrador não pode; colaborador também não
-  assert.equal((await a.post('/api/admin/periodos/organizar', { colaboradorId: id, despesas: [n1.id, n3.id] })).status, 403);
+  // o colaborador não pode (o administrador e o suporte podem)
   assert.equal((await c.post('/api/admin/periodos/organizar', { colaboradorId: id, despesas: [n1.id] })).status, 401);
   // um período inteiro sozinho: nada a mudar
   assert.equal((await sup.post('/api/admin/periodos/organizar', { colaboradorId: id, despesas: [n1.id, n2.id] })).status, 400);
@@ -365,6 +364,11 @@ test('organizar período (só o suporte): juntar, separar e criar com as notas m
   d = await dados();
   assert.equal(d.despesas.find(x => x.id === n5.id).periodoId, r2.dados.periodo.id);
   assert.equal(d.periodos.find(p => p.id === r.dados.periodo.id).dataFinal, dia(8), 'o período de onde a n3 saiu termina na n2');
+  // o administrador (Maurício) também pode organizar
+  const n6 = await lanca(3, 60);
+  const r3 = await a.post('/api/admin/periodos/organizar', { colaboradorId: id, despesas: [n5.id, n6.id] });
+  assert.equal(r3.status, 201, JSON.stringify(r3.dados));
+  assert.equal(r3.dados.periodo.fechadoPor, 'Maurício');
 });
 
 test('categoria Transp/Pedágio e mudar a categoria de uma despesa pelo painel', async () => {
