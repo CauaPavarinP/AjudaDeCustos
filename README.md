@@ -28,6 +28,7 @@ Substitui a planilha "Resumo prestação de contas" do Comercial. O colaborador 
     - "Reabrir", que desfaz o envio e devolve as despesas ao colaborador como não enviadas;
     - "Desfazer pagamento", que volta o período para "Aguardando pagamento".
   - O Maurício também pode fechar o período por um colaborador, no botão **"Fechar período por um colaborador"**.
+  - **Organizar período** (só o login de suporte): na aba Pagamentos, o botão **"🧩 Organizar período"** mostra as notas não pagas de um colaborador (não enviadas ou de períodos enviados) e onde cada uma está. As notas marcadas formam **um período novo**: servem para **juntar** dois períodos que deveriam ser um só ou **separar** notas que se misturaram com outro período. As notas saem do período em que estavam; o período que fica vazio é apagado e os outros têm as datas ajustadas. Valores e status não mudam. Períodos já pagos e despesas antigas não entram.
   - Despesas de período pago aparecem como **"Paga"** no app e no painel e não podem ser alteradas.
   - Prestações lançadas no painel não entram nos períodos.
 - **Despesas antigas:** na primeira vez que o servidor sobe com o controle de pagamentos, ele grava a data de início (aba Config). Despesas aprovadas antes disso não entram sozinhas num período, porque podem já ter sido reembolsadas. A aba Pagamentos mostra um aviso, e o Maurício decide por colaborador:

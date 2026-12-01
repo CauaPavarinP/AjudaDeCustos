@@ -16,7 +16,7 @@ const semAcento = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').
 const CORES_CAT = ['#2563eb', '#7c3aed', '#0ea5e9', '#f59e0b', '#16a34a', '#94a3b8'];
 const CORES_FUNCAO = ['b-purple', 'b-pink', 'b-blue', 'b-amber', 'b-green', 'b-gray'];
 
-const { STATUS, PAGO, PAGA, naoEnviada, antesDoSistema } = Regras;
+const { STATUS, ENVIADO, PAGO, PAGA, naoEnviada, antesDoSistema } = Regras;
 
 let D = null;          // dados vindos do servidor
 let ME = null;         // quem está no painel: { nome, suporte } (o suporte também pode mudar a categoria)
@@ -861,7 +861,7 @@ function telaPagamentos() {
   const chip = (st, rot, n) => `<button class="chip sm${f.status === st ? ' on' : ''}" data-st="${esc(st)}">${esc(rot)} (${n})</button>`;
   $('page').innerHTML = `
     <div class="page-head"><div><h1>Pagamentos</h1><p>Períodos enviados pelos colaboradores: confira as notas, exporte o PDF e marque como pago</p></div>
-      <div class="acts"><button class="btn secondary" id="p-fechar">Fechar período por um colaborador</button></div></div>
+      <div class="acts">${ME && ME.suporte ? '<button class="btn secondary" id="p-organizar" title="Juntar ou separar notas entre períodos">🧩 Organizar período</button>' : ''}<button class="btn secondary" id="p-fechar">Fechar período por um colaborador</button></div></div>
     ${blocoAntigas()}
     <div class="card filters" style="grid-template-columns:1fr 2fr">
       <div class="field"><label>Colaborador</label><select class="input" id="p-colab">${opt('', 'Todos', f.colab)}${D.colaboradores.map(c => opt(c.id, c.nome, f.colab)).join('')}</select></div>
@@ -902,6 +902,7 @@ function telaPagamentos() {
   $('p-colab').onchange = e => { f.colab = e.target.value; telaPagamentos(); };
   document.querySelectorAll('[data-st]').forEach(b => b.onclick = () => { f.status = b.dataset.st; telaPagamentos(); });
   $('p-fechar').onclick = modalFecharPeriodo;
+  if ($('p-organizar')) $('p-organizar').onclick = () => modalOrganizar();
   document.querySelectorAll('[data-ant-pagas]').forEach(b => b.onclick = async () => {
     const id = b.dataset.antPagas;
     if (!(await confirmar(`As despesas antigas de ${nomeColab(id)} viram um pagamento marcado como "pago antes do sistema". Elas não serão pagas de novo.`, { titulo: 'Marcar como já pagas?', ok: 'Já foram pagas' }))) return;
@@ -961,6 +962,58 @@ function modalFecharPeriodo() {
     try { await post('/api/admin/periodos/fechar', { colaboradorId: m.querySelector('#m-colab').value }); fecharModal(); await carregar(); telaPagamentos(); }
     catch (err) { // mudou em outra aba (ex.: já fechado): atualiza a tela e mostra o motivo
       fecharModal(); await carregar().catch(() => {}); telaPagamentos(); avisar(err.message, 'Não foi possível fechar');
+    }
+  });
+}
+// Organizar período (só o suporte): escolhe as notas de um colaborador (não enviadas ou de períodos enviados e não
+// pagos) e monta um período novo com elas. Serve para juntar dois períodos ou separar notas que se misturaram.
+const notasOrganizaveis = colabId => D.despesas.filter(d => d.colaboradorId === colabId && !antiga(d)
+  && (naoEnviada(d) || (periodoDaDespesa(d) || {}).status === ENVIADO)).sort((a, b) => a.data.localeCompare(b.data));
+function modalOrganizar(colabId) {
+  const comNotas = D.colaboradores.filter(c => notasOrganizaveis(c.id).length);
+  if (!comNotas.length) return avisar('Nenhum colaborador tem despesas não pagas para organizar.', 'Nada para organizar');
+  const atual = comNotas.some(c => c.id === colabId) ? colabId : comNotas[0].id;
+  const notas = notasOrganizaveis(atual);
+  const onde = d => { const p = periodoDaDespesa(d); return naoEnviada(d) ? 'Não enviada' : `Período ${rotPeriodo(p)}`; };
+  const m = abrirModal(`<h3>🧩 Organizar período</h3>
+    <span class="muted small">Marque as notas que devem ficar <b>juntas no mesmo período</b>. Elas saem do período em que estão hoje e formam um
+      período novo. O período que ficar vazio é apagado. Os valores e o status das notas não mudam. Períodos já pagos não aparecem aqui.</span>
+    <div class="field"><label>Colaborador</label><select class="input" id="o-colab">${comNotas.map(c => opt(c.id, c.nome, atual)).join('')}</select></div>
+    <div class="card table-card"><div class="table-wrap" style="max-height:50vh"><table>
+      <thead><tr><th style="width:32px"><input type="checkbox" id="o-todas" aria-label="Marcar todas"></th><th>Data</th><th>Categoria</th><th class="num">Valor</th><th>Status</th><th>Onde está hoje</th></tr></thead>
+      <tbody>${notas.map(d => `<tr><td><input type="checkbox" class="o-nota" value="${esc(d.id)}" aria-label="Marcar nota de ${dmy(d.data)}"></td>
+        <td>${dmy(d.data)}</td><td>${esc(d.categoria)}${d.observacao ? `<br><span class="muted small">${esc(d.observacao)}</span>` : ''}</td><td class="num">${brl(d.valor)}</td>
+        <td><span class="badge ${STATUS_COR[d.status] || 'b-gray'}">${esc(d.status)}</span></td><td>${esc(onde(d))}</td></tr>`).join('')}</tbody>
+    </table></div></div>
+    <span class="muted small" id="o-resumo">Nenhuma nota marcada.</span>
+    <div id="m-erro" class="alert hidden"></div>
+    <div class="acts"><button class="btn secondary" id="m-cancel">Cancelar</button><button class="btn" id="m-ok" disabled>Criar período com as marcadas</button></div>`, 'modal-nota');
+  const marcadas = () => [...m.querySelectorAll('.o-nota:checked')].map(x => notas.find(d => d.id === x.value));
+  const resumo = () => {
+    const l = marcadas();
+    m.querySelector('#m-ok').disabled = !l.length;
+    m.querySelector('#o-todas').checked = l.length === notas.length;
+    m.querySelector('#o-resumo').textContent = l.length
+      ? `${l.length} nota${l.length > 1 ? 's' : ''} marcada${l.length > 1 ? 's' : ''} · ${brl(l.reduce((t, d) => t + d.valor, 0))} · período de ${rotPeriodo({ dataInicial: l[0].data, dataFinal: l[l.length - 1].data })}`
+      : 'Nenhuma nota marcada.';
+  };
+  m.querySelectorAll('.o-nota').forEach(x => x.onchange = resumo);
+  m.querySelector('#o-todas').onchange = e => { m.querySelectorAll('.o-nota').forEach(x => { x.checked = e.target.checked; }); resumo(); };
+  m.querySelector('#o-colab').onchange = e => modalOrganizar(e.target.value);
+  m.querySelector('#m-cancel').onclick = fecharModal;
+  m.querySelector('#m-ok').onclick = e => travando(e.currentTarget, async () => {
+    const l = marcadas();
+    const de = [...new Set(l.map(onde))];
+    const ok = await confirmar(`${l.length} nota${l.length > 1 ? 's' : ''} (${brl(l.reduce((t, d) => t + d.valor, 0))}) vão formar um período novo, de ${rotPeriodo({ dataInicial: l[0].data, dataFinal: l[l.length - 1].data })}.\n\nSaem de: ${de.join('; ')}.\nO período que ficar sem notas é apagado.`,
+      { titulo: 'Criar período com as notas marcadas?', ok: 'Criar período' });
+    if (!ok) return;
+    try {
+      const r = await post('/api/admin/periodos/organizar', { colaboradorId: atual, despesas: l.map(d => d.id) });
+      fecharModal(); await carregar(); telaPagamentos();
+      avisar(`Período de ${rotPeriodo(r.periodo)} criado com ${r.notas} nota${r.notas > 1 ? 's' : ''}.${r.periodosApagados ? ` ${r.periodosApagados} período${r.periodosApagados > 1 ? 's ficaram vazios e foram apagados' : ' ficou vazio e foi apagado'}.` : ''}`, 'Período organizado');
+    } catch (err) {
+      if (err.login) return;
+      fecharModal(); await carregar().catch(() => {}); if (D) telaPagamentos(); avisar(err.message, 'Não foi possível organizar');
     }
   });
 }
